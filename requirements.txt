@@ -1,0 +1,17 @@
+# JobMate 실행 환경 (Python 3.11 · Windows 기준)
+
+# --- 웹 서버 ---
+Flask==3.1.3
+python-dotenv==1.2.4
+
+# --- AI ---
+anthropic
+pydantic==2.14.1
+
+# --- 데이터 처리 ---
+pymupdf
+beautifulsoup4==4.15.0
+pandas==3.1.0
+
+# --- 노트북 (resume_agent.ipynb) ---
+matplotlib==3.11.2

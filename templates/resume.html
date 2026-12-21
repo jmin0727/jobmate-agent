@@ -1,0 +1,95 @@
+<style>
+.rs-grid{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+.fcard{display:flex;align-items:center;gap:12px;padding:13px 14px;margin:8px 0;border-radius:14px;background:#f9fafb;border:1.5px solid transparent;transition:.15s}
+.fcard.on{border-color:var(--blue);background:var(--blue-ll);box-shadow:0 8px 20px -14px rgba(49,130,246,.7)}
+.fcard .ic{width:42px;height:42px;border-radius:12px;display:grid;place-items:center;color:#fff;font-weight:800;font-size:11px;flex:none}
+.fcard .nm{font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fcard .mt{font-size:11.5px;color:var(--muted)}
+.fcard.miss{opacity:.6}
+.an-top{display:grid;grid-template-columns:auto 1fr;gap:22px;align-items:center}
+.an-prob{border-radius:20px;padding:20px 26px;color:#fff;text-align:center;background:linear-gradient(150deg,#4a93fa,#3182f6 45%,#1b64da);box-shadow:0 14px 28px -14px rgba(27,100,218,.7)}
+pre.rtext{white-space:pre-wrap;font-family:inherit;font-size:12.5px;line-height:1.7;max-height:380px;overflow:auto;background:#f9fafb;padding:16px;border-radius:16px;margin:0}
+@media(max-width:1100px){.rs-grid{grid-template-columns:1fr}}
+</style>
+
+<div class="grid rs-grid">
+  <div class="glass card">
+    <h3>이력서 <span class="sub">매칭 분석과 메일 첨부에 사용됩니다 (PDF)</span></h3>
+    <div id="rsResume"></div>
+    <div class="drop" id="dropResume"><span class="ic">↑</span>다른 이력서 PDF를 <b>드래그</b>하거나 클릭해서 업로드<div class="prog"><i></i></div></div>
+  </div>
+  <div class="glass card">
+    <h3>포트폴리오 <span class="sub">메일 첨부용 (PDF · PPTX · DOCX · ZIP · HWP)</span></h3>
+    <div id="rsPortfolio"></div>
+    <div class="drop" id="dropPortfolio"><span class="ic">↑</span>다른 포트폴리오를 <b>드래그</b>하거나 클릭해서 업로드<div class="prog"><i></i></div></div>
+  </div>
+</div>
+
+<div class="glass card" style="margin-top:18px">
+  <h3>AI 이력서 점검 <span class="sub" id="rsAnName"></span><span class="sp"></span>
+    <button class="btn btn-dark btn-sm" id="rsAnalyze">AI 이력서 분석</button></h3>
+  <div id="rsAnalysis"><div class="empty">이력서를 분석하면 기술력·경력·학력 점수와 총평, 개선 방향을 확인할 수 있습니다.</div></div>
+</div>
+
+<div class="glass card" style="margin-top:18px">
+  <h3>이력서 텍스트 (PDF 추출 결과) <span class="sp"></span><button class="btn btn-ghost btn-sm" id="rsShowText">펼치기</button></h3>
+  <pre class="rtext" id="rsText" style="display:none"></pre>
+</div>
+
+<script>
+(function(){
+  let FILES = [];
+  const ICON = {pdf:"#3182f6", pptx:"#5a9cf8", docx:"#1b64da", zip:"#6b7684", hwp:"#4593fc"};
+
+  function fileCard(f){
+    const ext = (f.name.split(".").pop()||"").toLowerCase();
+    return `<div class="fcard ${f.active?"on":""} ${f.exists?"":"miss"}">
+      <div class="ic" style="background:${ICON[ext]||"#9a95ad"}">${esc(ext.toUpperCase())}</div>
+      <div class="sp" style="min-width:0"><div class="nm">${esc(f.name)}</div>
+        <div class="mt">${f.default?"기본 제공 (docs)":"업로드 "+esc(f.uploaded)} · ${f.exists?fmtSize(f.size):'<b style="color:var(--red)">파일 없음</b>'}</div></div>
+      ${f.active ? '<span class="chip">사용중 ✓</span>' : (f.exists ? `<button class="btn btn-ghost btn-sm" data-sel="${esc(f.id)}">사용</button>` : "")}
+      ${f.default ? "" : `<button class="btn btn-ghost btn-sm" data-del="${esc(f.id)}" title="삭제">✕</button>`}
+    </div>`;
+  }
+  function renderFiles(files){
+    FILES = files;
+    $("#rsResume").html(files.filter(f=>f.kind==="resume").map(fileCard).join(""));
+    $("#rsPortfolio").html(files.filter(f=>f.kind==="portfolio").map(fileCard).join(""));
+    const a = files.find(f=>f.kind==="resume"&&f.active&&f.exists);
+    $("#rsAnName").text(a ? a.name : "");
+    $("#rsAnalyze").prop("disabled", !a);
+    loadSummary(); $("#rsText").data("loaded", false);
+    if($("#rsText").is(":visible")) loadText();
+  }
+  function loadFiles(){ api("GET","/api/files").done(r => renderFiles(r.files)); }
+
+  function renderAnalysis(r){
+    if(!r){ $("#rsAnalysis").html('<div class="empty">아직 분석 결과가 없습니다. [AI 이력서 분석]을 눌러보세요.</div>'); return; }
+    const bars = [["기술력",r.tech],["경력",r.career],["기타 (학력/자격 등)",r.etc]].map(([k,v]) =>
+      `<div style="margin:10px 0"><div class="row" style="font-size:12.5px"><b class="sp">${k}</b>${v} / 5</div><div class="bar"><i style="width:${v*20}%"></i></div></div>`).join("");
+    $("#rsAnalysis").html(`<div class="an-top">
+        <div class="an-prob">${ring(Math.round(r.probability*100), 104, 9, "#fff", "rgba(255,255,255,.28)")}<div style="margin-top:8px;font-size:12px">AI 신입개발 합격 확률</div></div>
+        <div>${bars}<div>${(r.skills||[]).map(s=>`<span class="chip v">${esc(s)}</span>`).join("")}</div></div></div>
+      <p style="line-height:1.75"><b>총평</b><br>${esc(r.summary)}</p>
+      <p style="line-height:1.75"><b>개선 방향 · 보완 사항</b><br>${esc(r.improve)}</p>
+      <div class="muted">분석일시 ${esc(r.analyzed_at)}</div>`);
+  }
+  function loadSummary(){ api("GET","/api/summary",null,{silent:true}).done(r => renderAnalysis(r.analysis)); }
+  function loadText(){
+    api("GET","/api/resume/text",null,{silent:true}).done(r => { $("#rsText").text(r.text).data("loaded",true); })
+      .fail(x => $("#rsText").text((x.responseJSON&&x.responseJSON.error)||"이력서를 읽지 못했습니다."));
+  }
+
+  $("#content").off(".rs")
+    .on("click.rs", "[data-sel]", function(){ api("POST","/api/files/select",{id:$(this).data("sel")}).done(r => { renderFiles(r.files); toast("사용할 파일을 변경했습니다"); refreshNav(); }); })
+    .on("click.rs", "[data-del]", function(){ if(confirm("업로드한 파일을 삭제할까요?")) api("DELETE","/api/files/"+$(this).data("del")).done(r => { renderFiles(r.files); toast("삭제했습니다"); }); });
+  $("#rsAnalyze").on("click", () => api("POST","/api/resume/analyze",null,{loading:"이력서를 분석중입니다..."}).done(r => { renderAnalysis(r.result); toast("이력서 분석 완료"); }));
+  $("#rsShowText").on("click", function(){
+    const $t = $("#rsText").slideToggle(200); $(this).text($(this).text()==="펼치기"?"접기":"펼치기");
+    if(!$t.data("loaded")) loadText();
+  });
+  initDrop($("#dropResume"), () => "resume", r => { renderFiles(r.files); refreshNav(); });
+  initDrop($("#dropPortfolio"), () => "portfolio", r => renderFiles(r.files));
+  loadFiles();
+})();
+</script>

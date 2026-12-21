@@ -1,0 +1,73 @@
+<div class="glass card">
+  <div class="row" style="margin-bottom:10px">
+    <div class="tabs" id="jbTabs">
+      <button class="on" data-f="all">전체</button>
+      <button data-f="entry">신입가능</button>
+      <button data-f="todo">미지원</button>
+      <button data-f="done">지원완료</button>
+    </div>
+    <input class="input" id="jbQ" placeholder="업체명 · 공고명 · 직무 검색" style="max-width:280px">
+    <select class="input" id="jbSort" style="max-width:150px">
+      <option value="score">매칭률 높은순</option>
+      <option value="dday">마감 임박순</option>
+      <option value="company">업체명순</option>
+    </select>
+    <span class="sp"></span>
+    <span id="jbMode"></span>
+    <button class="btn btn-dark" id="jbRun">전체 AI 매칭 분석</button>
+  </div>
+  <div class="muted" id="jbInfo" style="margin:14px 4px 6px;font-size:13px"></div>
+
+  <!-- lec07_jobkorea_ai.html 표 구조(업체명/공고명/신입지원가능/주소/마감일/지원방식/직무) + 매칭률·지원 -->
+  <div class="jk-wrap">
+    <table class="jk-table">
+      <thead><tr>
+        <th>매칭률</th><th>업체명</th><th>공고명</th><th>신입지원가능</th><th>주소</th><th>마감일</th><th>지원방식</th><th>직무</th><th class="sticky">지원</th>
+      </tr></thead>
+      <tbody id="jbBody"><tr><td colspan="9" class="empty">불러오는 중...</td></tr></tbody>
+    </table>
+  </div>
+</div>
+
+<script>
+(function(){
+  let JOBS = [], F = "all";
+
+  function draw(){
+    const q = $("#jbQ").val().trim().toLowerCase(), sort = $("#jbSort").val();
+    let list = JOBS.filter(j => F==="all" || (F==="entry"&&j.entry_ok) || (F==="todo"&&!j.applied) || (F==="done"&&j.applied))
+                   .filter(j => !q || `${j.company} ${j.title} ${j.duty}`.toLowerCase().includes(q));
+    list.sort(sort==="score" ? (a,b)=>b.score-a.score
+            : sort==="dday" ? (a,b)=>(a.dday??9999)-(b.dday??9999)
+            : (a,b)=>a.company.localeCompare(b.company,"ko"));
+    $("#jbInfo").text(`${list.length}건 / 전체 ${JOBS.length}건`);
+    $("#jbBody").html(list.map(j => `<tr>
+        <td class="nw" title="${esc(j.reason)}">${pillScore(j.score)}<div style="margin-top:3px">${modeChip(j.mode)}</div></td>
+        <td class="t-comp">${esc(j.company)}</td>
+        <td class="t-title">${esc(j.title)}${j.salary?`<div class="muted" style="font-weight:500;font-size:11.5px;margin-top:3px">${esc(j.salary)}</div>`:""}</td>
+        <td class="nw">${j.entry_ok?'<span class="chip g">가능</span>':""}</td>
+        <td class="t-addr">${esc(j.address)}</td>
+        <td class="nw">${esc(j.deadline)}<div>${j.dday!==null?ddayChip(j.dday):""}</div></td>
+        <td>${applyBtn(j)}</td>
+        <td class="t-duty">${esc(j.duty)}</td>
+        <td class="sticky"><div class="t-act">
+          <button class="btn btn-ghost btn-sm" data-detail="${esc(j.id)}">분석</button>
+          ${j.applied ? `<button class="btn btn-sm" style="background:#e3f8ee;color:#029359" data-apply="${esc(j.id)}" title="${esc(j.applied_at)}">✓ 지원완료</button>`
+                      : `<button class="btn btn-dark btn-sm" data-apply="${esc(j.id)}">메일지원</button>`}
+        </div></td></tr>`).join("") || '<tr><td colspan="9" class="empty">조건에 맞는 공고가 없습니다.</td></tr>');
+  }
+
+  function load(){
+    api("GET","/api/jobs").done(r => {
+      JOBS = r.jobs;
+      $("#jbMode").html(modeChip(r.mode) + (r.updated ? `<span class="muted"> ${esc(r.updated)}</span>` : ""));
+      draw();
+    });
+  }
+  $("#jbTabs button").on("click", function(){ $("#jbTabs button").removeClass("on"); $(this).addClass("on"); F = $(this).data("f"); draw(); });
+  $("#jbQ").on("input", draw); $("#jbSort").on("change", draw);
+  $("#jbRun").on("click", () => api("POST","/api/match/run",null,{loading:"전체 채용공고 매칭률 분석중... (30초~1분)"})
+    .done(r => { toast(`${r.count}건 매칭 분석 완료`); load(); }));
+  load();
+})();
+</script>

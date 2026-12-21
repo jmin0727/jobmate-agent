@@ -1,0 +1,123 @@
+<style>
+.ml-stats{grid-template-columns:repeat(4,1fr)}
+.ml-stats .glass{padding:18px 20px}
+.ml-stats small{color:var(--muted);font-weight:500;font-size:13px}
+.ml-stats b{display:block;font-size:26px;margin-top:4px}
+.ml-grid{grid-template-columns:minmax(0,1fr) 340px;align-items:start}
+.hist{padding:13px 14px;margin:8px 0;border-radius:14px;background:#f9fafb;cursor:pointer;transition:.15s}
+.hist:hover{background:var(--blue-ll)}
+.hist .tt{font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hist .cp{font-size:11.5px;color:var(--muted)}
+.mailbody{white-space:pre-wrap;line-height:1.75;background:#f9fafb;border-radius:16px;padding:16px;margin:10px 0}
+.applied-row td{background:var(--blue-ll)!important}
+@media(max-width:1280px){.ml-grid{grid-template-columns:1fr}}
+</style>
+
+<div class="grid">
+  <div class="grid ml-stats" id="mlStats"></div>
+
+  <div class="grid ml-grid">
+    <div class="glass card">
+      <div class="row" style="margin-bottom:8px">
+        <div class="tabs" id="mlTabs">
+          <button class="on" data-f="all">전체 공고</button>
+          <button data-f="done">지원완료</button>
+          <button data-f="todo">미지원</button>
+        </div>
+        <input class="input" id="mlQ" placeholder="업체명 · 공고명 검색" style="max-width:240px">
+        <span class="sp"></span><span class="muted" id="mlInfo"></span>
+      </div>
+      <!-- 업체 채용공고 목록 + 지원완료 현황 -->
+      <div class="jk-wrap">
+        <table class="jk-table">
+          <thead><tr><th>지원상태 · 발송정보</th><th>업체명</th><th>공고명</th><th>마감일</th><th>매칭률</th><th class="sticky"></th></tr></thead>
+          <tbody id="mlBody"><tr><td colspan="6" class="empty">불러오는 중...</td></tr></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="glass card">
+      <h3>발송 이력 <span class="sub" id="mlHistCnt"></span></h3>
+      <div id="mlHist"></div>
+    </div>
+  </div>
+</div>
+
+<!-- 메일 상세 -->
+<div class="modal" id="mMail"><div class="box"><button class="x" data-close>✕</button><div id="mMailBody"></div></div></div>
+
+<script>
+(function(){
+  let JOBS = [], MAILS = [], F = "all";
+  $("body > #mMail").remove(); $("#mMail").appendTo("body");   // 페이지 재진입 시 중복 방지
+
+  function mailsOf(id){ return MAILS.filter(m => m.job_id === id); }
+
+  function draw(){
+    const q = $("#mlQ").val().trim().toLowerCase();
+    const list = JOBS.filter(j => F==="all" || (F==="done"&&j.applied) || (F==="todo"&&!j.applied))
+      .filter(j => !q || `${j.company} ${j.title}`.toLowerCase().includes(q))
+      .sort((a,b) => (b.applied - a.applied) || ((b.applied_at||"").localeCompare(a.applied_at||"")) || (b.score - a.score));
+    $("#mlInfo").text(`${list.length}건`);
+    $("#mlBody").html(list.map(j => {
+      const ms = mailsOf(j.id), ok = ms.filter(m=>m.status==="success"), last = ok[0];
+      const fail = ms.length - ok.length;
+      return `<tr class="${j.applied?"applied-row":""}">
+        <td class="nw">${j.applied ? '<span class="chip g">✓ 지원완료</span>' : '<span class="chip x">미지원</span>'}
+          ${fail ? `<span class="chip r">실패 ${fail}</span>` : ""}
+          ${last ? `<div style="font-size:11.5px;margin-top:4px">${esc(last.sent_at)}<br><span class="muted">${esc(last.to)} · ${ok.length}회</span></div>` : ""}</td>
+        <td class="t-comp">${esc(j.company)}</td>
+        <td class="t-title">${esc(j.title)}</td>
+        <td class="nw">${esc(j.deadline)}<div>${j.dday!==null?ddayChip(j.dday):""}</div></td>
+        <td class="nw">${pillScore(j.score)}</td>
+        <td class="sticky"><div class="t-act">${last ? `<button class="btn btn-ghost btn-sm" data-mail="${esc(last.id)}">메일보기</button>` : ""}
+          <button class="btn ${j.applied?"btn-ghost":"btn-dark"} btn-sm" data-apply="${esc(j.id)}">${j.applied?"재발송":"지원하기"}</button></div></td>
+      </tr>`; }).join("") || '<tr><td colspan="6" class="empty">해당하는 공고가 없습니다.</td></tr>');
+  }
+
+  function drawHist(){
+    $("#mlHistCnt").text(`${MAILS.length}건`);
+    $("#mlHist").html(MAILS.map(m => `<div class="hist" data-mail="${esc(m.id)}">
+        <div class="row"><span class="chip ${m.status==="success"?"g":"r"}">${m.status==="success"?"발송완료":"발송실패"}</span>
+          ${m.via==="agent"?'<span class="chip v">Agent</span>':""}<span class="sp"></span><span class="cp">${esc(m.sent_at)}</span></div>
+        <div class="tt" style="margin-top:6px">${esc(m.company)}</div>
+        <div class="cp">${esc(m.subject)}</div></div>`).join("") || '<div class="empty">발송 이력이 없습니다.</div>');
+  }
+
+  function stats(){
+    const ok = MAILS.filter(m=>m.status==="success").length;
+    const items = [["전체 공고", JOBS.length], ["지원 완료 공고", JOBS.filter(j=>j.applied).length],
+                   ["발송 성공", ok], ["발송 실패", MAILS.length - ok]];
+    $("#mlStats").html(items.map(([k,v]) => `<div class="glass"><small>${k}</small><b>${v}</b></div>`).join(""));
+  }
+
+  function showMail(id){
+    const m = MAILS.find(x => x.id === id); if(!m) return;
+    $("#mMailBody").html(`<span class="chip ${m.status==="success"?"g":"r"}">${m.status==="success"?"발송완료":"발송실패"}</span>
+      <h3 style="margin:10px 0 4px;font-size:18px">${esc(m.subject)}</h3>
+      <div class="kv"><b>업체</b><span>${esc(m.company)}</span><b>공고</b><span>${esc(m.job_title)}</span>
+        <b>받는 사람</b><span>${esc(m.to)}</span><b>발송일시</b><span>${esc(m.sent_at)} ${m.via==="agent"?"(AI 에이전트)":""}</span>
+        <b>첨부</b><span>${(m.attachments||[]).map(a=>`<span class="chip v">📎 ${esc(a)}</span>`).join("") || "없음"}</span></div>
+      ${m.error ? `<div class="chip r" style="display:block;border-radius:12px;padding:10px">${esc(m.error)}</div>` : ""}
+      <div class="mailbody">${esc(m.content)}</div>
+      <div class="row" style="justify-content:flex-end">
+        <button class="btn btn-ghost btn-sm" data-delmail="${esc(m.id)}">이력 삭제</button>
+        <button class="btn btn-dark btn-sm" data-apply="${esc(m.job_id)}">다시 보내기</button></div>`);
+    $("#mMail").addClass("show");
+  }
+
+  function load(){
+    api("GET","/api/mails").done(r => { JOBS = r.jobs; MAILS = r.mails; stats(); draw(); drawHist(); });
+  }
+
+  $(document).off(".ml")
+    .on("click.ml", "[data-mail]", function(){ showMail($(this).data("mail")); })
+    .on("click.ml", "[data-delmail]", function(){
+      if(!confirm("이 발송 이력을 삭제할까요? (지원완료 상태도 함께 갱신됩니다)")) return;
+      api("DELETE","/api/mails/"+$(this).data("delmail")).done(() => { $("#mMail").removeClass("show"); toast("삭제했습니다"); load(); refreshNav(); });
+    });
+  $("#mlTabs button").on("click", function(){ $("#mlTabs button").removeClass("on"); $(this).addClass("on"); F = $(this).data("f"); draw(); });
+  $("#mlQ").on("input", draw);
+  load();
+})();
+</script>

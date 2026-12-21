@@ -1,0 +1,19 @@
+# 비밀값 — 내 PC 에만 둠 (견본은 .env.example)
+.env
+
+# 실행하면 자동으로 생기는 기록 (업로드·분석 캐시·발송 이력)
+data/
+
+# 파이썬·주피터 자동 생성 파일
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+
+# 개인 메모·작업용 파일
+resume_agent_요약.txt
+웹디자인_프롬프트.txt
+_backup_*
+
+# 잡코리아 크롤링 원본 — 내 PC 전용 (공개용은 docs/sample_jobs.*)
+docs/jobkorea_ai.html
+docs/jobkorea_ai.csv

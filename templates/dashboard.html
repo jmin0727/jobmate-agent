@@ -1,0 +1,139 @@
+<style>
+.hero{display:flex;align-items:center;gap:20px;padding:24px 28px}
+.hero h2{margin:0 0 6px;font-size:20px;letter-spacing:-.6px}
+.hero .ava{width:48px;height:48px;border-radius:16px;background:var(--blue-l);color:var(--blue);display:grid;place-items:center;font-weight:800;font-size:19px;flex:none}
+.stats{grid-template-columns:repeat(5,1fr)}
+.stat{padding:20px 22px;transition:.2s}
+.stat small{color:var(--muted);font-weight:500;font-size:13px}
+.stat b{display:block;font-size:26px;margin-top:8px;letter-spacing:-.8px}
+.stat b em{font-style:normal;font-size:14px;color:var(--muted);margin-left:2px;font-weight:600}
+.stat.hl b{color:var(--blue)}
+/* TOP5 박스 배너 */
+.top5{grid-template-columns:repeat(5,1fr)}
+.bn{background:#fff;border:1px solid rgba(229,232,235,.7);border-radius:20px;padding:20px;position:relative;cursor:pointer;min-height:256px;
+  display:flex;flex-direction:column;box-shadow:var(--shadow);transition:transform .2s, box-shadow .2s}
+.bn:hover{transform:translateY(-4px);box-shadow:var(--shadow-h)}
+.bn .hd{display:flex;align-items:flex-start;justify-content:space-between;gap:8px}
+.bn .rk{font-size:12px;font-weight:700;color:var(--blue);background:var(--blue-l);padding:4px 9px;border-radius:7px}
+.bn .cp{font-size:12.5px;color:var(--muted);margin-top:14px}
+.bn .tt{font-weight:700;font-size:15px;line-height:1.45;margin:4px 0 8px;letter-spacing:-.4px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.bn .rs{font-size:12px;color:var(--ink2);line-height:1.55;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.bn .meta{margin-top:auto;padding-top:12px;font-size:12px;color:var(--muted)}
+.bn .acts{display:flex;gap:6px;margin-top:12px}
+.bn .acts button{flex:1;justify-content:center}
+.bn .done{font-size:11px;font-weight:700;color:var(--green);background:#e3f8ee;padding:3px 8px;border-radius:6px;margin-left:4px}
+/* 1위 강조 (블루 + 살짝 글래스 광택) */
+.bn.first{background:linear-gradient(150deg,#4a93fa 0%,#3182f6 45%,#1b64da 100%);border-color:transparent;color:#fff;
+  box-shadow:0 18px 36px -16px rgba(27,100,218,.65);overflow:hidden}
+.bn.first:before{content:"";position:absolute;inset:0;background:linear-gradient(160deg,rgba(255,255,255,.28),rgba(255,255,255,0) 45%);pointer-events:none}
+.bn.first .rk{background:rgba(255,255,255,.22);color:#fff;backdrop-filter:blur(6px)}
+.bn.first .cp,.bn.first .meta{color:rgba(255,255,255,.8)}
+.bn.first .rs{color:rgba(255,255,255,.92)}
+.bn.first .btn-ghost{background:rgba(255,255,255,.2);color:#fff}
+.bn.first .btn-ghost:hover{background:rgba(255,255,255,.3)}
+.bn.first .btn-dark{background:#fff;color:var(--blue2)}
+.lower{grid-template-columns:1fr 1.15fr 1fr}
+.dist .it{margin:14px 0}
+.dist .it .row{font-size:13px;margin-bottom:6px}
+.dist .it .bar{height:10px}
+.li{display:flex;align-items:center;gap:12px;padding:11px 8px;margin:0 -8px;border-radius:12px;cursor:pointer;transition:.12s}
+.li:hover{background:#f9fafb}
+.li .tt{font-weight:600;font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.li .cp{font-size:12px;color:var(--muted)}
+@media(max-width:1280px){.top5{grid-template-columns:repeat(3,1fr)}.stats{grid-template-columns:repeat(3,1fr)}.lower{grid-template-columns:1fr}}
+</style>
+
+<div class="grid">
+  <div class="glass hero">
+    <div class="ava">{{ sender[:1] }}</div>
+    <div class="sp">
+      <h2>{{ sender }}님, 지원 현황을 확인해 보세요</h2>
+      <div class="muted" id="dbResume">이력서 정보를 불러오는 중...</div>
+    </div>
+    <div class="row">
+      <span id="dbMode"></span>
+      <button class="btn btn-dark" id="dbRunMatch">전체 AI 매칭 분석</button>
+    </div>
+  </div>
+
+  <div class="grid stats" id="dbStats"></div>
+
+  <div>
+    <div class="row" style="margin:10px 4px 14px">
+      <h3 style="margin:0;font-size:18px;letter-spacing:-.5px">매칭률 TOP 5</h3>
+      <span class="muted" id="dbUpdated" style="font-size:13px"></span><span class="sp"></span>
+      <a href="/#jobs" class="btn btn-ghost btn-sm" data-go="jobs">전체 공고 보기</a>
+    </div>
+    <div class="grid top5" id="dbTop5"><div class="glass empty" style="grid-column:1/-1">불러오는 중...</div></div>
+  </div>
+
+  <div class="grid lower">
+    <div class="glass card dist">
+      <h3>매칭률 분포 <span class="sub">공고 수</span></h3>
+      <div id="dbDist"></div>
+    </div>
+    <div class="glass card">
+      <h3>마감 임박 · 미지원 <span class="sub">D-day 순</span></h3>
+      <div id="dbClosing"></div>
+    </div>
+    <div class="glass card">
+      <h3>최근 발송 메일 <span class="sp"></span><a href="/#mails" class="btn btn-ghost btn-sm" data-go="mails">더보기</a></h3>
+      <div id="dbMails"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function(){
+  function render(r){
+    const s = r.stats;
+    $("#dbResume").html(r.resume
+      ? `이력서 <b style="color:var(--ink2)">${esc(r.resume)}</b> · 포트폴리오 <b style="color:var(--ink2)">${esc(r.portfolio || "없음")}</b>`
+        + (r.analysis ? ` · AI 신입 합격확률 <b style="color:var(--blue)">${Math.round(r.analysis.probability*100)}%</b>` : "")
+      : '<span style="color:var(--red)">선택된 이력서가 없습니다.</span> <a href="/#resume" data-go="resume">이력서 등록하기</a>');
+    $("#dbMode").html(modeChip(r.mode));
+    $("#dbUpdated").text(r.updated ? `AI 분석 ${r.updated}` : "키워드 간이 점수 (AI 분석 전)");
+
+    const items = [["전체 공고", s.total, "건"], ["신입 지원 가능", s.entry_ok, "건"],
+                   ["지원 완료", s.applied, "건", 1], ["7일 내 마감", s.closing, "건"], ["평균 매칭률", s.avg, "%", 1]];
+    $("#dbStats").html(items.map(([k,v,u,hl]) => `<div class="glass stat ${hl?"hl":""}"><small>${k}</small><b>${v}<em>${u}</em></b></div>`).join(""));
+
+    $("#dbTop5").html(r.top5.map((j,i) => `
+      <div class="bn ${i===0?"first":""}" data-detail="${esc(j.id)}">
+        <div class="hd">
+          <div><span class="rk">${i+1}위</span>${j.applied?'<span class="done">지원완료</span>':""}</div>
+          ${i===0 ? ring(j.score, 60, 6, "#fff", "rgba(255,255,255,.25)") : ring(j.score, 60, 6)}
+        </div>
+        <div class="cp">${esc(j.company)}</div>
+        <div class="tt">${esc(j.title)}</div>
+        <div class="rs">${esc(j.reason)}</div>
+        <div class="meta">${esc(j.address||"-")} · ${j.dday!==null?"D-"+j.dday:esc(j.deadline)}</div>
+        <div class="acts"><button class="btn btn-ghost btn-sm" data-detail="${esc(j.id)}">분석보기</button>
+          <button class="btn btn-dark btn-sm" data-apply="${esc(j.id)}">${j.applied?"재지원":"지원하기"}</button></div>
+      </div>`).join("") || '<div class="glass empty" style="grid-column:1/-1">채용공고가 없습니다.</div>');
+
+    // 매칭률 분포 (가로 막대)
+    const labels = ["80% 이상","60 ~ 79%","40 ~ 59%","40% 미만"], cols = ["#3182f6","#4f95f7","#8bbcfa","#c9d3de"];
+    const total = Math.max(1, r.bands.reduce((a,b)=>a+b,0));
+    $("#dbDist").html(r.bands.map((n,i) => `<div class="it">
+        <div class="row"><span class="sp" style="color:var(--ink2)">${labels[i]}</span><b>${n}</b><span class="muted">건</span></div>
+        <div class="bar"><i style="width:${n/total*100}%;background:${cols[i]}"></i></div></div>`).join(""));
+
+    $("#dbClosing").html(r.closing.map(j => `<div class="li" data-detail="${esc(j.id)}">
+        ${ddayChip(j.dday, j.deadline)}<div class="sp" style="min-width:0"><div class="tt">${esc(j.title)}</div><div class="cp">${esc(j.company)}</div></div>
+        ${pillScore(j.score)}</div>`).join("") || '<div class="empty">마감 임박 공고가 없습니다.</div>');
+
+    $("#dbMails").html(r.recent_mails.map(m => `<div class="li" data-go="mails">
+        <span class="chip ${m.status==="success"?"g":"r"}">${m.status==="success"?"발송":"실패"}</span>
+        <div class="sp" style="min-width:0"><div class="tt">${esc(m.company)}</div><div class="cp">${esc(m.sent_at)} · ${esc(m.to)}</div></div></div>`).join("")
+      || '<div class="empty">아직 발송한 메일이 없습니다.</div>');
+  }
+
+  function load(){ api("GET","/api/summary").done(render); }
+  $("#dbRunMatch").on("click", () => {
+    api("POST","/api/match/run",null,{loading:"전체 채용공고와 이력서의 매칭률을 분석중입니다... (30초~1분)"})
+      .done(r => { toast(`${r.count}건 매칭 분석 완료`); load(); });
+  });
+  load();
+})();
+</script>
