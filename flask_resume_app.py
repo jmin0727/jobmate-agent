@@ -29,6 +29,7 @@ UPLOAD_DIR = DATA_DIR / "uploads"
 STATE_FILE = DATA_DIR / "state.json"                  # 첨부파일 목록 / 선택 상태 / 이력서 분석
 MATCH_FILE = DATA_DIR / "match_cache.json"            # 매칭률 캐시 (이력서별)
 MAIL_FILE  = DATA_DIR / "sent_mails.json"             # 메일 발송 리스트
+DRAFT_FILE = DATA_DIR / "drafts.json"                 # 에이전트가 쓴 승인 대기 초안
 # 채용공고: 크롤링 원본(내 PC 전용)이 있으면 원본, 없으면 샘플 사용
 JOB_HTML   = RAG_DIR / "jobkorea_ai.html"             # 업체 채용공고 목록 (크롤링 원본)
 JOB_CSV    = RAG_DIR / "jobkorea_ai.csv"              # 경력/급여 보강용
@@ -419,9 +420,10 @@ AGENT_TOOLS = [
     , "input_schema": {"type": "object", "properties": {"job_id": {"type": "string"}}, "required": ["job_id"]}
     }
   , {
-      "name": "MY_CALL_SEND_EMAIL"
-    , "description": f"""매칭 결과에서 사용자가 지정한 채용 공고(job_id)의 채용 담당자에게 메일을 발송한다. 이력서/포트폴리오는 자동 첨부된다.
-                        이때 발송 내용은 AI 말투는 금지하고, 신입 입사지원자 다운 정중한 톤을 갖춘다.
+      "name": "MY_CALL_SAVE_DRAFT"
+    , "description": f"""매칭 결과에서 사용자가 지정한 채용 공고(job_id)의 채용 담당자에게 보낼 지원 메일 초안을 저장한다.
+                        실제 발송은 사람이 초안을 확인하고 승인해야 된다. 이력서/포트폴리오는 자동 첨부된다.
+                        이때 메일 내용은 AI 말투는 금지하고, 신입 입사지원자 다운 정중한 톤을 갖춘다.
                         메일 내용은 200자 이내로 작성하고 맺음말은 '감사합니다. {SENDER_NAME} 드림'으로 맞춘다."""
     , "input_schema": {"type": "object"
                       , "properties": {"job_id": {"type": "string"}, "to": {"type": "string"},
@@ -432,7 +434,7 @@ AGENT_TOOLS = [
 
 
 # Agent Loop: Claude가 툴을 골라 실행 → 결과 전달을 반복해 최종 보고 생성
-def run_agent(user_msg, allow_send=False, max_turns=10):
+def run_agent(user_msg, max_turns=10):
     logs = []
 
     # 에이전트 툴: 선택된 이력서 텍스트 반환
@@ -450,17 +452,21 @@ def run_agent(user_msg, allow_send=False, max_turns=10):
     def t_match(x):
         return json.dumps(analyze_job(x["job_id"]), ensure_ascii=False)
 
-    # 에이전트 툴: 지원 메일 발송 (발송 허용 시에만)
-    def t_send(x):
-        if not allow_send:
-            return "메일 발송 권한이 꺼져 있어 발송하지 않았습니다. 작성한 초안만 보고하세요."
-        rec = send_application(x["job_id"], x["to"], x["title"], x["content"], via="agent")
-        if rec["status"] != "success":
-            raise RuntimeError(rec["error"])
-        return f"발송 완료 (첨부: {', '.join(rec['attachments']) or '없음'})"
+    # 에이전트 툴: 지원 메일 초안 저장 (발송은 사람이 승인할 때만)
+    def t_draft(x):
+        sent = find_sent(x["job_id"])
+        if sent:
+            return f"{sent['sent_at']}에 이미 지원한 공고라 초안을 만들지 않았습니다."
+        job = get_job(x["job_id"])
+        draft = {"id": uuid.uuid4().hex[:12], "job_id": job["id"], "company": job["company"], "job_title": job["title"],
+                 "to": x["to"], "title": x["title"], "content": x["content"], "created_at": now()}
+        with _lock:
+            drafts = [d for d in load_json(DRAFT_FILE, []) if d["job_id"] != job["id"]]   # 같은 공고는 새 초안으로 교체
+            save_json(DRAFT_FILE, [draft] + drafts)
+        return "초안을 저장했습니다. 아직 발송되지 않았고, 사람이 승인하면 발송됩니다."
 
     funcs = {"MY_CALL_PDF": t_pdf, "MY_CALL_JOB_LIST": t_list,
-             "MY_CALL_MATCH_JOB": t_match, "MY_CALL_SEND_EMAIL": t_send}
+             "MY_CALL_MATCH_JOB": t_match, "MY_CALL_SAVE_DRAFT": t_draft}
 
     history = [{"role": "user", "content": user_msg}]
     system = (f"너는 취업 지원 자동화 에이전트다. 지원자 이름은 {SENDER_NAME}이다. 필요하면 툴을 사용한다. "
@@ -501,6 +507,14 @@ def analyze_job(job_id):
         cache.setdefault(rid, {}).setdefault("details", {})[job["id"]] = result
         save_json(MATCH_FILE, cache)
     return result
+
+
+# 이미 지원(발송 성공)한 공고인지 발송 이력에서 확인
+def find_sent(job_id):
+    for m in load_json(MAIL_FILE, []):
+        if m["job_id"] == str(job_id) and m["status"] == "success":
+            return m
+    return None
 
 
 # 지원 메일 발송 후 결과(성공/실패)를 발송 리스트에 기록
@@ -809,8 +823,59 @@ def api_agent():
     msg = (d.get("prompt") or "").strip()
     if not msg:
         return jsonify(ok=False, error="요청 내용을 입력하세요."), 400
-    answer, logs = run_agent(msg, allow_send=bool(d.get("allow_send")))
+    answer, logs = run_agent(msg)
     return jsonify(ok=True, answer=answer, logs=logs)
+
+
+# 승인 대기 초안 목록 (승인하면 함께 나갈 첨부파일 이름 포함)
+@app.route("/api/drafts")
+def api_drafts():
+    names = {f["id"]: f["name"] for f in all_files()}
+    files = [names[a[0]] for a in (active_file("resume"), active_file("portfolio")) if a]
+    return jsonify(ok=True, drafts=load_json(DRAFT_FILE, []), files=files)
+
+
+# 초안 승인 → 사람이 확인(수정)한 내용으로 발송
+@app.route("/api/drafts/<did>/approve", methods=["POST"])
+def api_draft_approve(did):
+    d = request.get_json(force=True)
+    to, title, content = [(d.get(k) or "").strip() for k in ("to", "title", "content")]
+    if not title or not content:
+        return jsonify(ok=False, error="제목과 본문을 입력하세요."), 400
+
+    # 1) 초안을 목록에서 먼저 꺼냄 (버튼을 두 번 눌러도 한 번만 발송)
+    draft = pop_draft(did)
+    if not draft:
+        return jsonify(ok=False, error="이미 처리된 초안입니다."), 404
+    if find_sent(draft["job_id"]):
+        return jsonify(ok=False, error="이미 지원한 공고라 발송하지 않았습니다."), 409
+
+    # 2) 발송하고, 실패하면 초안을 다시 넣음
+    try:
+        error = send_application(draft["job_id"], to, title, content, via="agent")["error"]
+    except Exception as e:
+        error = getattr(e, "description", None) or str(e)
+    if error:
+        draft.update(to=to, title=title, content=content)
+        with _lock:
+            save_json(DRAFT_FILE, [draft] + load_json(DRAFT_FILE, []))
+        return jsonify(ok=False, error=error), 500
+    return jsonify(ok=True)
+
+
+# 초안 반려 → 발송하지 않고 삭제
+@app.route("/api/drafts/<did>", methods=["DELETE"])
+def api_draft_delete(did):
+    pop_draft(did)
+    return jsonify(ok=True)
+
+
+# 초안 1건을 목록에서 꺼냄 (없으면 None)
+def pop_draft(did):
+    with _lock:
+        drafts = load_json(DRAFT_FILE, [])
+        save_json(DRAFT_FILE, [x for x in drafts if x["id"] != did])
+    return next((x for x in drafts if x["id"] == did), None)
 # ==================================================================
 
 

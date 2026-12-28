@@ -2,7 +2,9 @@
 .ag-grid{grid-template-columns:420px minmax(0,1fr);align-items:start}
 .preset{display:block;width:100%;text-align:left;border:0;background:#f9fafb;border-radius:12px;padding:10px 14px;margin:6px 0;cursor:pointer;font-size:12.5px;color:var(--ink2)}
 .preset:hover{background:var(--blue-l);color:var(--blue2)}
-.switch{display:flex;align-items:center;gap:10px;padding:12px 14px;border-radius:14px;background:var(--blue-ll);margin:12px 0;font-size:12.5px;cursor:pointer}
+.notice{padding:12px 14px;border-radius:14px;background:var(--blue-ll);margin:12px 0;font-size:12.5px;line-height:1.6}
+.draft{padding:16px;border-radius:14px;background:#f9fafb;margin:0 0 12px}
+.draft label{display:block;font-size:12px;color:var(--muted);margin:10px 0 4px}
 .tl{position:relative;padding-left:22px}
 .tl:before{content:"";position:absolute;left:7px;top:6px;bottom:6px;width:2px;background:var(--blue-l);border-radius:2px}
 .tl .st{position:relative;padding:11px 14px;margin:0 0 10px;border-radius:12px;background:#f9fafb;font-size:12.5px}
@@ -20,19 +22,24 @@
     <div class="muted" style="margin:12px 0 4px">빠른 요청</div>
     <button class="preset">이력서를 읽고 매칭률 상위 5개 공고 중 가장 적합한 3곳을 상세 분석해서 비교 보고해줘.</button>
     <button class="preset">마감이 임박한 미지원 공고 중 나에게 맞는 공고를 골라 이유와 함께 추천해줘.</button>
-    <button class="preset">가장 적합한 회사 1곳을 선정해 지원 메일을 발송해줘. (수신자: {{ mail_to or "your@email.com" }})</button>
-    <label class="switch"><input type="checkbox" id="agSend">
-      <span><b>메일 발송 허용</b><br><span class="muted">끄면 에이전트는 메일 초안만 작성하고 실제로 발송하지 않습니다.</span></span></label>
+    <button class="preset">가장 적합한 회사 1곳을 선정해 지원 메일 초안을 작성해줘. (수신자: {{ mail_to or "your@email.com" }})</button>
+    <div class="notice"><b>AI는 초안만 작성합니다</b><br><span class="muted">오른쪽 '승인 대기 초안'에서 확인하고 승인한 메일만 발송됩니다.</span></div>
     <button class="btn btn-pink" id="agRun" style="width:100%;justify-content:center">에이전트 실행</button>
     <div class="muted" style="margin-top:14px;font-size:12px;line-height:1.7">
       사용 가능한 툴 : <span class="chip v">MY_CALL_PDF</span><span class="chip v">MY_CALL_JOB_LIST</span>
-      <span class="chip v">MY_CALL_MATCH_JOB</span><span class="chip v">MY_CALL_SEND_EMAIL</span>
+      <span class="chip v">MY_CALL_MATCH_JOB</span><span class="chip v">MY_CALL_SAVE_DRAFT</span>
     </div>
   </div>
 
+  <div class="grid">
+  <div class="glass card">
+    <h3>승인 대기 초안 <span class="sub" id="drCnt"></span></h3>
+    <div id="drList"></div>
+  </div>
   <div class="glass card">
     <h3>실행 결과 <span class="sub" id="agTime"></span></h3>
     <div id="agOut"><div class="empty">왼쪽에서 요청을 입력하고 에이전트를 실행하세요.<br>Claude가 필요한 툴을 스스로 골라 순서대로 실행합니다.</div></div>
+  </div>
   </div>
 </div>
 
@@ -40,21 +47,52 @@
 (function(){
   $(".preset").on("click", function(){ $("#agPrompt").val($(this).text().trim()).focus(); });
   $("#agRun").on("click", function(){
-    const prompt = $("#agPrompt").val().trim(), allow = $("#agSend").is(":checked");
+    const prompt = $("#agPrompt").val().trim();
     if(!prompt) return toast("요청 내용을 입력하세요", true);
-    if(allow && !confirm("메일 발송이 허용된 상태입니다. 에이전트가 실제 메일을 보낼 수 있습니다. 실행할까요?")) return;
     const t0 = Date.now();
     $("#agOut").html('<div class="empty"><div class="spin"></div>에이전트가 툴을 사용해 작업중입니다...</div>');
     $(this).prop("disabled", true);
-    api("POST","/api/agent/run",{prompt, allow_send:allow}).done(r => {
+    api("POST","/api/agent/run",{prompt}).done(r => {
       $("#agTime").text(`${((Date.now()-t0)/1000).toFixed(1)}초 · 툴 호출 ${r.logs.length}회`);
       const tl = r.logs.map(l => `<div class="st ${l.error?"err":""}"><b>[${l.turn}] ${esc(l.tool)}</b>
           <div><code>${esc(JSON.stringify(l.input))}</code></div>
           <div class="muted" style="margin-top:4px">→ ${esc(l.output.slice(0,180))}${l.output.length>180?"…":""}</div></div>`).join("");
       $("#agOut").html((tl ? `<div class="tl">${tl}</div>` : "") + `<h3 style="margin-top:14px">최종 보고</h3><div class="answer">${esc(r.answer)}</div>`);
-      if(r.logs.some(l => l.tool==="MY_CALL_SEND_EMAIL" && !l.error)) refreshNav();
+      loadDrafts();
     }).fail(() => $("#agOut").html('<div class="empty">실행에 실패했습니다.</div>'))
       .always(() => $(this).prop("disabled", false));
   });
+
+  // 승인 대기 초안 : 사람이 확인 · 수정 → 승인(발송) 또는 반려(삭제)
+  function loadDrafts(){
+    api("GET","/api/drafts").done(r => {
+      $("#drCnt").text(`${r.drafts.length}건`);
+      const files = r.files.map(f => `<span class="chip v">📎 ${esc(f)}</span>`).join("") || "없음";
+      $("#drList").html(r.drafts.map(d => `<div class="draft" data-id="${esc(d.id)}">
+          <b>${esc(d.company)}</b> <span class="muted">${esc(d.job_title)}</span>
+          <label>받는 사람</label><input class="input dr-to" value="${esc(d.to)}">
+          <label>제목</label><input class="input dr-title" value="${esc(d.title)}">
+          <label>본문</label><textarea class="input dr-content" rows="6">${esc(d.content)}</textarea>
+          <label>첨부파일</label><div>${files}</div>
+          <div class="row" style="justify-content:flex-end;margin-top:12px">
+            <button class="btn btn-ghost btn-sm dr-no">반려</button>
+            <button class="btn btn-dark btn-sm dr-ok">승인하고 발송</button></div></div>`).join("")
+        || '<div class="empty">승인을 기다리는 초안이 없습니다.</div>');
+    });
+  }
+  $("#drList").on("click", ".dr-ok", function(){
+    const $d = $(this).closest(".draft"), to = $d.find(".dr-to").val();
+    if(!confirm(`${to} 주소로 메일을 발송할까요? 보낸 메일은 되돌릴 수 없습니다.`)) return;
+    $d.find("button").prop("disabled", true);
+    api("POST", "/api/drafts/"+$d.data("id")+"/approve",
+        {to, title:$d.find(".dr-title").val(), content:$d.find(".dr-content").val()}, {loading:"메일 발송중..."})
+      .done(() => { toast("발송했습니다"); refreshNav(); })
+      .always(loadDrafts);
+  });
+  $("#drList").on("click", ".dr-no", function(){
+    if(!confirm("이 초안을 삭제할까요? 메일은 발송되지 않습니다.")) return;
+    api("DELETE", "/api/drafts/"+$(this).closest(".draft").data("id")).always(loadDrafts);
+  });
+  loadDrafts();
 })();
 </script>
