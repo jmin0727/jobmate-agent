@@ -453,17 +453,17 @@ def run_agent(user_msg, max_turns=10):
         return json.dumps(analyze_job(x["job_id"]), ensure_ascii=False)
 
     # 에이전트 툴: 지원 메일 초안 저장 (발송은 사람이 승인할 때만)
-    def t_draft(x):
-        sent = find_sent(x["job_id"])
+    def t_draft(x):   # x : AI가 넘긴 값 (공고 번호, 받는 사람, 제목, 본문)
+        sent = find_sent(x["job_id"])   # 이미 지원한 공고인지 확인
         if sent:
-            return f"{sent['sent_at']}에 이미 지원한 공고라 초안을 만들지 않았습니다."
-        job = get_job(x["job_id"])
+            return f"{sent['sent_at']}에 이미 지원한 공고입니다."   # 이유를 AI에게 알려 주고 중단
+        job = get_job(x["job_id"])   # 공고 정보 찾기 (없는 번호면 오류)
         draft = {"id": uuid.uuid4().hex[:12], "job_id": job["id"], "company": job["company"], "job_title": job["title"],
-                 "to": x["to"], "title": x["title"], "content": x["content"], "created_at": now()}
-        with _lock:
+                 "to": x["to"], "title": x["title"], "content": x["content"], "created_at": now()}   # 초안 1건 (id는 겹치지 않는 임의 번호)
+        with _lock:   # 한 번에 하나씩만 파일을 고치도록 잠금
             drafts = [d for d in load_json(DRAFT_FILE, []) if d["job_id"] != job["id"]]   # 같은 공고는 새 초안으로 교체
-            save_json(DRAFT_FILE, [draft] + drafts)
-        return "초안을 저장했습니다. 아직 발송되지 않았고, 사람이 승인하면 발송됩니다."
+            save_json(DRAFT_FILE, [draft] + drafts)   # 새 초안을 맨 앞에 넣어 저장
+        return "초안을 저장했습니다. 승인하면 발송됩니다."   # 화면이 아니라 AI에게 전달되는 결과
 
     funcs = {"MY_CALL_PDF": t_pdf, "MY_CALL_JOB_LIST": t_list,
              "MY_CALL_MATCH_JOB": t_match, "MY_CALL_SAVE_DRAFT": t_draft}
@@ -511,10 +511,10 @@ def analyze_job(job_id):
 
 # 이미 지원(발송 성공)한 공고인지 발송 이력에서 확인
 def find_sent(job_id):
-    for m in load_json(MAIL_FILE, []):
-        if m["job_id"] == str(job_id) and m["status"] == "success":
-            return m
-    return None
+    for m in load_json(MAIL_FILE, []):   # 발송 이력을 한 건씩 꺼냄 (파일이 없으면 빈 목록)
+        if m["job_id"] == str(job_id) and m["status"] == "success":   # 같은 공고이고 발송에 성공했다면 (실패한 공고는 재지원 가능)
+            return m   # 그 기록을 돌려주고 끝
+    return None   # 끝까지 없으면 "없음"
 
 
 # 지원 메일 발송 후 결과(성공/실패)를 발송 리스트에 기록
@@ -837,30 +837,30 @@ def api_drafts():
 
 # 초안 승인 → 사람이 확인(수정)한 내용으로 발송
 @app.route("/api/drafts/<did>/approve", methods=["POST"])
-def api_draft_approve(did):
-    d = request.get_json(force=True)
-    to, title, content = [(d.get(k) or "").strip() for k in ("to", "title", "content")]
-    if not title or not content:
+def api_draft_approve(did):   # did : 승인한 초안의 id
+    d = request.get_json(force=True)   # 화면에서 사람이 확인하고 고친 내용
+    to, title, content = [(d.get(k) or "").strip() for k in ("to", "title", "content")]   # 세 값의 앞뒤 공백 제거
+    if not title or not content:   # 제목이나 본문이 비었으면 거절
         return jsonify(ok=False, error="제목과 본문을 입력하세요."), 400
 
     # 1) 초안을 목록에서 먼저 꺼냄 (버튼을 두 번 눌러도 한 번만 발송)
     draft = pop_draft(did)
-    if not draft:
+    if not draft:   # 없으면 이미 처리된 초안 → 중단
         return jsonify(ok=False, error="이미 처리된 초안입니다."), 404
-    if find_sent(draft["job_id"]):
-        return jsonify(ok=False, error="이미 지원한 공고라 발송하지 않았습니다."), 409
+    if find_sent(draft["job_id"]):   # 초안을 만든 뒤 다른 화면에서 지원했을 수 있어 다시 확인
+        return jsonify(ok=False, error="이미 지원한 공고입니다."), 409
 
     # 2) 발송하고, 실패하면 초안을 다시 넣음
     try:
-        error = send_application(draft["job_id"], to, title, content, via="agent")["error"]
+        error = send_application(draft["job_id"], to, title, content, via="agent")["error"]   # 실제 발송 (성공하면 error는 None)
     except Exception as e:
-        error = getattr(e, "description", None) or str(e)
-    if error:
-        draft.update(to=to, title=title, content=content)
+        error = getattr(e, "description", None) or str(e)   # 오류가 나면 이유를 저장
+    if error:   # 발송에 실패했다면
+        draft.update(to=to, title=title, content=content)   # 사람이 고친 내용을 담아
         with _lock:
-            save_json(DRAFT_FILE, [draft] + load_json(DRAFT_FILE, []))
+            save_json(DRAFT_FILE, [draft] + load_json(DRAFT_FILE, []))   # 초안을 다시 넣음 (바로 재시도 가능)
         return jsonify(ok=False, error=error), 500
-    return jsonify(ok=True)
+    return jsonify(ok=True)   # 성공
 
 
 # 초안 반려 → 발송하지 않고 삭제
@@ -873,9 +873,9 @@ def api_draft_delete(did):
 # 초안 1건을 목록에서 꺼냄 (없으면 None)
 def pop_draft(did):
     with _lock:
-        drafts = load_json(DRAFT_FILE, [])
-        save_json(DRAFT_FILE, [x for x in drafts if x["id"] != did])
-    return next((x for x in drafts if x["id"] == did), None)
+        drafts = load_json(DRAFT_FILE, [])   # 현재 초안 목록 읽기
+        save_json(DRAFT_FILE, [x for x in drafts if x["id"] != did])   # 꺼낼 초안만 빼고 저장
+    return next((x for x in drafts if x["id"] == did), None)   # 꺼낸 초안을 돌려줌
 # ==================================================================
 
 
