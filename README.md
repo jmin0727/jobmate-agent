@@ -152,8 +152,10 @@ jobmate-agent/
 - 저장소에는 **가상 회사 샘플 공고**만 포함. 실제 공고는 노트북의 크롤링 코드로 수집해 `docs/jobkorea_ai.html`로 저장하면 앱이 자동으로 원본을 사용
 - 채용공고에 담당자 이메일이 없어 받는 사람은 직접 입력 (기본값: `.env`의 `MAIL_ID`)
 
-## 11. 관련 프로젝트
+## 관련 프로젝트
 
 - 프로필 · 전체 프로젝트: [github.com/jmin0727](https://github.com/jmin0727)
 - [용종 검출 AI의 병원 간 격차](https://github.com/jmin0727/polyp-generalization-gap) — 컴퓨터 비전 · 성능 분석
 - [SalesFlow](https://github.com/jmin0727/SalesFlow) — Kafka 기반 실시간 영업관리 대시보드
+- [GitDrop](https://github.com/jmin0727/GitDrop_Agent) — 드래그로 하는 Git, AI 에이전트
+- [NPMS](https://github.com/jmin0727/NPMS_PoC) — YOLO · OCR 기반 주차통합관리시스템
